@@ -3,7 +3,7 @@ import { escapeHtml } from '../utils.js';
 import { showToast } from '../components/toast.js';
 
 export async function renderSettingsView(ctx) {
-  ctx.setHeader('Settings', 'Company profile, shift timing & departments');
+  ctx.setHeader('Settings', 'Organization profile, slug, shift timing & departments');
   ctx.setActions('');
 
   const [company, departments] = await Promise.all([
@@ -27,13 +27,32 @@ export async function renderSettingsView(ctx) {
     <div class="two-col">
       <section class="card">
         <div class="card-header">
-          <h2 class="card-title">Company Profile &amp; Shift</h2>
+          <h2 class="card-title">Organization Profile &amp; Shift</h2>
         </div>
         <div class="card-body">
           <form id="company-form" class="form-grid">
             <div class="form-field full">
-              <label>Company Name *</label>
-              <input class="input" name="company_name" required value="${escapeHtml(company.company_name)}" />
+              <label>Workspace URL (Subdomain)</label>
+              <div class="org-id-box">
+                <input class="input" readonly value="${escapeHtml(company.workspace_url || '')}" id="settings-workspace-url" />
+                <a class="btn btn-sm" href="${escapeHtml(company.workspace_url || '#')}" target="_blank" style="text-decoration:none">Open</a>
+                <button type="button" class="btn btn-sm" id="copy-workspace-url-btn">Copy</button>
+              </div>
+            </div>
+            <div class="form-field full">
+              <label>Organization ID (read-only)</label>
+              <div class="org-id-box">
+                <input class="input" readonly value="${escapeHtml(company.id)}" id="settings-org-id" />
+                <button type="button" class="btn btn-sm" id="copy-org-id-btn">Copy</button>
+              </div>
+            </div>
+            <div class="form-field">
+              <label>Organization Name *</label>
+              <input class="input" name="company_name" required value="${escapeHtml(company.company_name || company.name)}" />
+            </div>
+            <div class="form-field">
+              <label>Organization Slug *</label>
+              <input class="input" name="slug" required value="${escapeHtml(company.slug)}" placeholder="e.g. northstar-studio" />
             </div>
             <div class="form-field">
               <label>Work Start Time *</label>
@@ -70,13 +89,27 @@ export async function renderSettingsView(ctx) {
     </div>
   `;
 
+  document.getElementById('copy-workspace-url-btn').addEventListener('click', () => {
+    const val = document.getElementById('settings-workspace-url').value;
+    navigator.clipboard?.writeText(val).then(() => showToast('Workspace URL copied.'));
+  });
+
+  document.getElementById('copy-org-id-btn').addEventListener('click', () => {
+    const val = document.getElementById('settings-org-id').value;
+    navigator.clipboard?.writeText(val).then(() => showToast('Organization ID copied.'));
+  });
+
   document.getElementById('company-form').addEventListener('submit', async (e) => {
     e.preventDefault();
     const payload = Object.fromEntries(new FormData(e.target).entries());
     try {
       const updated = await api.updateCompany(payload);
       ctx.setCompany(updated);
-      showToast('Company settings saved.');
+      showToast('Organization settings saved.');
+      if (updated.slug_changed && updated.workspace_url) {
+        showToast('Slug changed — redirecting to new subdomain…');
+        setTimeout(() => { window.location.href = updated.workspace_url; }, 900);
+      }
     } catch (err) {
       showToast(err.message, 'error');
     }

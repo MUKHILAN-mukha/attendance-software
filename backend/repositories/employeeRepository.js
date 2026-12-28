@@ -1,10 +1,15 @@
 const { getDb } = require('../../db/database');
 
+function assertOrgId(orgId) {
+  if (!orgId) throw new Error('orgId is required for employeeRepository operations');
+}
+
 const employeeRepository = {
-  findAll({ search = '', departmentId = null, status = '' } = {}) {
+  findAll(orgId, { search = '', departmentId = null, status = '' } = {}) {
+    assertOrgId(orgId);
     const db = getDb();
-    const conditions = [];
-    const params = [];
+    const conditions = ['e.org_id = ?'];
+    const params = [orgId];
 
     if (search) {
       conditions.push('(e.full_name LIKE ? OR e.employee_code LIKE ? OR e.email LIKE ? OR e.designation LIKE ?)');
@@ -22,39 +27,36 @@ const employeeRepository = {
       params.push(status);
     }
 
-    const where = conditions.length > 0 ? `WHERE ${conditions.join(' AND ')}` : '';
     return db.prepare(`
       SELECT e.*,
              d.name AS department_name
       FROM employees e
-      LEFT JOIN departments d ON d.id = e.department_id
-      ${where}
+      LEFT JOIN departments d ON d.id = e.department_id AND d.org_id = e.org_id
+      WHERE ${conditions.join(' AND ')}
       ORDER BY e.status ASC, e.full_name ASC
     `).all(...params);
   },
 
-  findById(id) {
+  findById(orgId, id) {
+    assertOrgId(orgId);
     const db = getDb();
     return db.prepare(`
       SELECT e.*,
              d.name AS department_name
       FROM employees e
-      LEFT JOIN departments d ON d.id = e.department_id
-      WHERE e.id = ?
-    `).get(id);
+      LEFT JOIN departments d ON d.id = e.department_id AND d.org_id = e.org_id
+      WHERE e.id = ? AND e.org_id = ?
+    `).get(id, orgId);
   },
 
-  findActiveIds() {
-    const db = getDb();
-    return db.prepare(`SELECT id FROM employees WHERE status = 'active'`).all().map((r) => r.id);
-  },
-
-  create(data) {
+  create(orgId, data) {
+    assertOrgId(orgId);
     const db = getDb();
     const result = db.prepare(`
-      INSERT INTO employees (employee_code, full_name, email, phone, department_id, designation, join_date, status)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+      INSERT INTO employees (org_id, employee_code, full_name, email, phone, department_id, designation, join_date, status)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
     `).run(
+      orgId,
       data.employee_code,
       data.full_name,
       data.email || '',
@@ -64,12 +66,13 @@ const employeeRepository = {
       data.join_date,
       data.status || 'active'
     );
-    return this.findById(Number(result.lastInsertRowid));
+    return this.findById(orgId, Number(result.lastInsertRowid));
   },
 
-  update(id, data) {
+  update(orgId, id, data) {
+    assertOrgId(orgId);
     const db = getDb();
-    db.prepare(`
+    const result = db.prepare(`
       UPDATE employees
       SET employee_code = ?,
           full_name = ?,
@@ -80,7 +83,7 @@ const employeeRepository = {
           join_date = ?,
           status = ?,
           updated_at = datetime('now', 'localtime')
-      WHERE id = ?
+      WHERE id = ? AND org_id = ?
     `).run(
       data.employee_code,
       data.full_name,
@@ -90,18 +93,22 @@ const employeeRepository = {
       data.designation || '',
       data.join_date,
       data.status || 'active',
-      id
+      id,
+      orgId
     );
-    return this.findById(id);
+    if (result.changes === 0) return null;
+    return this.findById(orgId, id);
   },
 
-  delete(id) {
+  delete(orgId, id) {
+    assertOrgId(orgId);
     const db = getDb();
-    const result = db.prepare('DELETE FROM employees WHERE id = ?').run(id);
+    const result = db.prepare('DELETE FROM employees WHERE id = ? AND org_id = ?').run(id, orgId);
     return result.changes > 0;
   },
 
-  countByStatus() {
+  countByStatus(orgId) {
+    assertOrgId(orgId);
     const db = getDb();
     return db.prepare(`
       SELECT
@@ -109,14 +116,23 @@ const employeeRepository = {
         COUNT(CASE WHEN status = 'active' THEN 1 END) AS active,
         COUNT(CASE WHEN status = 'inactive' THEN 1 END) AS inactive
       FROM employees
-    `).get();
+      WHERE org_id = ?
+    `).get(orgId);
   },
 
-  getNextCode() {
+  getNextCode(orgId) {
+    assertOrgId(orgId);
     const db = getDb();
-    const row = db.prepare('SELECT COALESCE(MAX(id), 0) AS max_id FROM employees').get();
-    const next = (row ? row.max_id : 0) + 1;
-    return `EMP-${String(next).padStart(3, '0')}`;
+    const rows = db.prepare('SELECT employee_code FROM employees WHERE org_id = ?').all(orgId);
+    let maxNum = 0;
+    for (const r of rows) {
+      const m = String(r.employee_code || '').match(/(\d+)$/);
+      if (m) {
+        const n = Number(m[1]);
+        if (n > maxNum) maxNum = n;
+      }
+    }
+    return `EMP-${String(maxNum + 1).padStart(3, '0')}`;
   }
 };
 

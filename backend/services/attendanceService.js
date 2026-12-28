@@ -1,6 +1,6 @@
 const attendanceRepository = require('../repositories/attendanceRepository');
 const employeeRepository = require('../repositories/employeeRepository');
-const companyRepository = require('../repositories/companyRepository');
+const organizationRepository = require('../repositories/organizationRepository');
 const { AppError } = require('../middleware/errorHandler');
 const {
   isValidDate,
@@ -12,15 +12,15 @@ const {
 
 const VALID_STATUSES = ['present', 'late', 'absent', 'half_day', 'on_leave'];
 
-function resolveStatusWithGrace(status, checkIn) {
+function resolveStatusWithGrace(orgId, status, checkIn) {
   if (status) return status;
   if (!checkIn) return 'present';
 
-  const settings = companyRepository.get();
-  const startMins = parseTimeToMinutes(settings.work_start_time);
+  const org = organizationRepository.findById(orgId);
+  const startMins = parseTimeToMinutes(org.work_start_time);
   const checkInMins = parseTimeToMinutes(checkIn);
   if (startMins !== null && checkInMins !== null) {
-    if (checkInMins > startMins + Number(settings.grace_minutes || 0)) {
+    if (checkInMins > startMins + Number(org.grace_minutes || 0)) {
       return 'late';
     }
   }
@@ -28,19 +28,19 @@ function resolveStatusWithGrace(status, checkIn) {
 }
 
 const attendanceService = {
-  getByDate(date, departmentId = null) {
+  getByDate(orgId, date, departmentId = null) {
     const targetDate = date || getTodayDateString();
     if (!isValidDate(targetDate)) throw new AppError(400, 'Invalid date (expected YYYY-MM-DD).');
 
-    const records = attendanceRepository.findByDate(targetDate, departmentId);
-    const summary = attendanceRepository.getDailySummary(targetDate);
+    const records = attendanceRepository.findByDate(orgId, targetDate, departmentId);
+    const summary = attendanceRepository.getDailySummary(orgId, targetDate);
     return { date: targetDate, summary, records };
   },
 
-  mark(payload) {
+  mark(orgId, payload) {
     const employee_id = Number(payload.employee_id);
-    if (!employee_id || !employeeRepository.findById(employee_id)) {
-      throw new AppError(400, 'Valid employee_id is required.');
+    if (!employee_id || !employeeRepository.findById(orgId, employee_id)) {
+      throw new AppError(400, 'Employee does not exist in this organization.');
     }
 
     const date = (payload.date || '').trim() || getTodayDateString();
@@ -56,7 +56,7 @@ const attendanceService = {
       throw new AppError(400, 'Invalid check-out time (expected HH:MM).');
     }
 
-    const status = resolveStatusWithGrace(payload.status, check_in);
+    const status = resolveStatusWithGrace(orgId, payload.status, check_in);
     if (!VALID_STATUSES.includes(status)) {
       throw new AppError(400, `Status must be one of: ${VALID_STATUSES.join(', ')}`);
     }
@@ -68,7 +68,7 @@ const attendanceService = {
       work_hours = calculateWorkHours(check_in, check_out);
     }
 
-    return attendanceRepository.upsert({
+    return attendanceRepository.upsert(orgId, {
       employee_id,
       date,
       check_in: status === 'absent' || status === 'on_leave' ? null : check_in,
@@ -79,15 +79,15 @@ const attendanceService = {
     });
   },
 
-  bulkMark({ date, status = 'present', employee_ids = null, only_unmarked = true }) {
+  bulkMark(orgId, { date, status = 'present', employee_ids = null, only_unmarked = true }) {
     const targetDate = (date || '').trim() || getTodayDateString();
     if (!isValidDate(targetDate)) throw new AppError(400, 'Invalid date (expected YYYY-MM-DD).');
     if (!VALID_STATUSES.includes(status)) {
       throw new AppError(400, `Status must be one of: ${VALID_STATUSES.join(', ')}`);
     }
 
-    const settings = companyRepository.get();
-    const currentRows = attendanceRepository.findByDate(targetDate);
+    const org = organizationRepository.findById(orgId);
+    const currentRows = attendanceRepository.findByDate(orgId, targetDate);
     const allowedSet = Array.isArray(employee_ids) ? new Set(employee_ids.map(Number)) : null;
 
     const updated = [];
@@ -95,11 +95,11 @@ const attendanceService = {
       if (allowedSet && !allowedSet.has(row.employee_id)) continue;
       if (only_unmarked && row.status) continue;
 
-      const check_in = status === 'present' ? settings.work_start_time : null;
-      const check_out = status === 'present' ? settings.work_end_time : null;
+      const check_in = status === 'present' ? org.work_start_time : null;
+      const check_out = status === 'present' ? org.work_end_time : null;
       const work_hours = check_in && check_out ? calculateWorkHours(check_in, check_out) : 0;
 
-      const saved = attendanceRepository.upsert({
+      const saved = attendanceRepository.upsert(orgId, {
         employee_id: row.employee_id,
         date: targetDate,
         check_in,
@@ -114,9 +114,9 @@ const attendanceService = {
     return { date: targetDate, updated_count: updated.length };
   },
 
-  remove(employeeId, date) {
+  remove(orgId, employeeId, date) {
     if (!isValidDate(date)) throw new AppError(400, 'Invalid date (expected YYYY-MM-DD).');
-    const deleted = attendanceRepository.delete(Number(employeeId), date);
+    const deleted = attendanceRepository.delete(orgId, Number(employeeId), date);
     if (!deleted) throw new AppError(404, 'Attendance record not found.');
     return { deleted: true };
   }

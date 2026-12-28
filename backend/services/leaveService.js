@@ -8,14 +8,14 @@ const VALID_TYPES = ['casual', 'sick', 'paid', 'unpaid'];
 const VALID_STATUSES = ['pending', 'approved', 'rejected'];
 
 const leaveService = {
-  list(filters) {
-    return leaveRepository.findAll(filters);
+  list(orgId, filters) {
+    return leaveRepository.findAll(orgId, filters);
   },
 
-  create(payload) {
+  create(orgId, payload) {
     const employee_id = Number(payload.employee_id);
-    if (!employee_id || !employeeRepository.findById(employee_id)) {
-      throw new AppError(400, 'Valid employee is required.');
+    if (!employee_id || !employeeRepository.findById(orgId, employee_id)) {
+      throw new AppError(400, 'Employee does not exist in this organization.');
     }
 
     const leave_type = payload.leave_type;
@@ -39,7 +39,7 @@ const leaveService = {
 
     const status = payload.status && VALID_STATUSES.includes(payload.status) ? payload.status : 'pending';
 
-    const created = leaveRepository.create({
+    const created = leaveRepository.create(orgId, {
       employee_id,
       leave_type,
       start_date,
@@ -50,30 +50,30 @@ const leaveService = {
     });
 
     if (status === 'approved') {
-      this.syncLeaveToAttendance(created);
+      this.syncLeaveToAttendance(orgId, created);
     }
 
     return created;
   },
 
-  updateStatus(id, status) {
-    const leave = leaveRepository.findById(id);
+  updateStatus(orgId, id, status) {
+    const leave = leaveRepository.findById(orgId, id);
     if (!leave) throw new AppError(404, 'Leave request not found.');
     if (!VALID_STATUSES.includes(status)) {
       throw new AppError(400, `Status must be one of: ${VALID_STATUSES.join(', ')}`);
     }
 
-    const updated = leaveRepository.updateStatus(id, status);
+    const updated = leaveRepository.updateStatus(orgId, id, status);
     if (status === 'approved') {
-      this.syncLeaveToAttendance(updated);
+      this.syncLeaveToAttendance(orgId, updated);
     }
     return updated;
   },
 
-  syncLeaveToAttendance(leave) {
+  syncLeaveToAttendance(orgId, leave) {
     const dates = enumerateDates(leave.start_date, leave.end_date);
     for (const date of dates) {
-      attendanceRepository.upsert({
+      attendanceRepository.upsert(orgId, {
         employee_id: leave.employee_id,
         date,
         check_in: null,
@@ -85,8 +85,8 @@ const leaveService = {
     }
   },
 
-  remove(id) {
-    const deleted = leaveRepository.delete(id);
+  remove(orgId, id) {
+    const deleted = leaveRepository.delete(orgId, id);
     if (!deleted) throw new AppError(404, 'Leave request not found.');
     return { deleted: true };
   }

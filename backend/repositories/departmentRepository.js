@@ -1,42 +1,53 @@
 const { getDb } = require('../../db/database');
 
+function assertOrgId(orgId) {
+  if (!orgId) throw new Error('orgId is required for departmentRepository operations');
+}
+
 const departmentRepository = {
-  findAll() {
+  findAll(orgId) {
+    assertOrgId(orgId);
     const db = getDb();
     return db.prepare(`
       SELECT d.*,
              COUNT(CASE WHEN e.status = 'active' THEN 1 END) AS employee_count
       FROM departments d
-      LEFT JOIN employees e ON e.department_id = d.id
+      LEFT JOIN employees e ON e.department_id = d.id AND e.org_id = d.org_id
+      WHERE d.org_id = ?
       GROUP BY d.id
       ORDER BY d.name ASC
-    `).all();
+    `).all(orgId);
   },
 
-  findById(id) {
+  findById(orgId, id) {
+    assertOrgId(orgId);
     const db = getDb();
-    return db.prepare('SELECT * FROM departments WHERE id = ?').get(id);
+    return db.prepare('SELECT * FROM departments WHERE id = ? AND org_id = ?').get(id, orgId);
   },
 
-  create({ name, description = '' }) {
+  create(orgId, { name, description = '' }) {
+    assertOrgId(orgId);
     const db = getDb();
     const result = db.prepare(`
-      INSERT INTO departments (name, description) VALUES (?, ?)
-    `).run(name, description);
-    return this.findById(Number(result.lastInsertRowid));
+      INSERT INTO departments (org_id, name, description) VALUES (?, ?, ?)
+    `).run(orgId, name, description);
+    return this.findById(orgId, Number(result.lastInsertRowid));
   },
 
-  update(id, { name, description = '' }) {
+  update(orgId, id, { name, description = '' }) {
+    assertOrgId(orgId);
     const db = getDb();
-    db.prepare(`
-      UPDATE departments SET name = ?, description = ? WHERE id = ?
-    `).run(name, description, id);
-    return this.findById(id);
+    const result = db.prepare(`
+      UPDATE departments SET name = ?, description = ? WHERE id = ? AND org_id = ?
+    `).run(name, description, id, orgId);
+    if (result.changes === 0) return null;
+    return this.findById(orgId, id);
   },
 
-  delete(id) {
+  delete(orgId, id) {
+    assertOrgId(orgId);
     const db = getDb();
-    const result = db.prepare('DELETE FROM departments WHERE id = ?').run(id);
+    const result = db.prepare('DELETE FROM departments WHERE id = ? AND org_id = ?').run(id, orgId);
     return result.changes > 0;
   }
 };

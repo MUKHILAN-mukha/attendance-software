@@ -6,13 +6,13 @@ const { AppError } = require('../middleware/errorHandler');
 const { isValidMonth, getCurrentMonthString, getTodayDateString } = require('../utils/dateUtils');
 
 const reportService = {
-  getDashboard() {
+  getDashboard(orgId) {
     const today = getTodayDateString();
-    const employees = employeeRepository.countByStatus();
-    const todaySummary = attendanceRepository.getDailySummary(today);
-    const pendingLeaves = leaveRepository.countPending();
-    const departments = departmentRepository.findAll();
-    const trend = attendanceRepository.getRecentDailyTrend(7, today);
+    const employees = employeeRepository.countByStatus(orgId);
+    const todaySummary = attendanceRepository.getDailySummary(orgId, today);
+    const pendingLeaves = leaveRepository.countPending(orgId);
+    const departments = departmentRepository.findAll(orgId);
+    const trend = attendanceRepository.getRecentDailyTrend(orgId, 7, today);
     const unmarked = Math.max(0, employees.active - todaySummary.marked);
 
     const effectivePresent = todaySummary.present + todaySummary.late + todaySummary.half_day * 0.5;
@@ -34,13 +34,13 @@ const reportService = {
     };
   },
 
-  getMonthlyReport(month, departmentId = null) {
+  getMonthlyReport(orgId, month, departmentId = null) {
     const targetMonth = month || getCurrentMonthString();
     if (!isValidMonth(targetMonth)) {
       throw new AppError(400, 'Invalid month format (expected YYYY-MM).');
     }
 
-    const rows = attendanceRepository.getMonthlyReport(targetMonth, departmentId).map((row) => {
+    const rows = attendanceRepository.getMonthlyReport(orgId, targetMonth, departmentId).map((row) => {
       const attendedUnits = row.present + row.late + row.half_day * 0.5;
       const attendance_rate = row.total_marked > 0
         ? Math.round((attendedUnits / row.total_marked) * 100)

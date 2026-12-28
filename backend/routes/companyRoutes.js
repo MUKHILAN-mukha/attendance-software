@@ -1,20 +1,39 @@
 const express = require('express');
-const companyRepository = require('../repositories/companyRepository');
+const organizationRepository = require('../repositories/organizationRepository');
+const { requirePermission } = require('../middleware/authMiddleware');
+const { buildWorkspaceUrl } = require('../middleware/tenantMiddleware');
 const { AppError } = require('../middleware/errorHandler');
 const { isValidTime } = require('../utils/dateUtils');
+const { slugify, isValidSlug } = require('../utils/cryptoUtils');
 
 const router = express.Router();
 
 router.get('/', (req, res) => {
-  res.json(companyRepository.get());
+  const org = organizationRepository.findById(req.orgId);
+  res.json({
+    ...org,
+    company_name: org.name,
+    workspace_url: buildWorkspaceUrl(req, org.slug)
+  });
 });
 
-router.put('/', (req, res) => {
-  const existing = companyRepository.get();
-  const company_name = req.body.company_name !== undefined
-    ? String(req.body.company_name).trim()
-    : existing.company_name;
-  if (!company_name) throw new AppError(400, 'Company name is required.');
+router.put('/', requirePermission('settings'), (req, res) => {
+  const existing = organizationRepository.findById(req.orgId);
+  const name = (req.body.company_name ?? req.body.name) !== undefined
+    ? String(req.body.company_name ?? req.body.name).trim()
+    : existing.name;
+  if (!name) throw new AppError(400, 'Organization name is required.');
+
+  const rawSlug = req.body.slug !== undefined ? String(req.body.slug).trim() : existing.slug;
+  const slug = slugify(rawSlug);
+  if (!isValidSlug(slug)) {
+    throw new AppError(400, 'Slug must be 2–60 lowercase letters, numbers, or hyphens.');
+  }
+
+  const slugOwner = organizationRepository.findBySlug(slug);
+  if (slugOwner && slugOwner.id !== existing.id) {
+    throw new AppError(409, `Organization slug "${slug}" is already taken.`);
+  }
 
   const work_start_time = req.body.work_start_time !== undefined
     ? String(req.body.work_start_time).trim()
@@ -38,14 +57,23 @@ router.put('/', (req, res) => {
     ? String(req.body.weekend_days).trim()
     : existing.weekend_days;
 
-  const updated = companyRepository.update({
-    company_name,
+  const updated = organizationRepository.update(req.orgId, {
+    name,
+    slug,
     work_start_time,
     work_end_time,
     grace_minutes: Math.round(grace_minutes),
     weekend_days
   });
-  res.json(updated);
+
+  const workspace_url = buildWorkspaceUrl(req, updated.slug);
+  const slugChanged = updated.slug.toLowerCase() !== existing.slug.toLowerCase();
+  res.json({
+    ...updated,
+    company_name: updated.name,
+    workspace_url,
+    slug_changed: slugChanged
+  });
 });
 
 module.exports = router;

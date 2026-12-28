@@ -1,10 +1,15 @@
 const { getDb } = require('../../db/database');
 
+function assertOrgId(orgId) {
+  if (!orgId) throw new Error('orgId is required for leaveRepository operations');
+}
+
 const leaveRepository = {
-  findAll({ status = '', employeeId = null } = {}) {
+  findAll(orgId, { status = '', employeeId = null } = {}) {
+    assertOrgId(orgId);
     const db = getDb();
-    const conditions = [];
-    const params = [];
+    const conditions = ['l.org_id = ?'];
+    const params = [orgId];
 
     if (status === 'pending' || status === 'approved' || status === 'rejected') {
       conditions.push('l.status = ?');
@@ -16,23 +21,23 @@ const leaveRepository = {
       params.push(Number(employeeId));
     }
 
-    const where = conditions.length > 0 ? `WHERE ${conditions.join(' AND ')}` : '';
     return db.prepare(`
       SELECT l.*,
              e.employee_code,
              e.full_name,
              d.name AS department_name
       FROM leaves l
-      INNER JOIN employees e ON e.id = l.employee_id
-      LEFT JOIN departments d ON d.id = e.department_id
-      ${where}
+      INNER JOIN employees e ON e.id = l.employee_id AND e.org_id = l.org_id
+      LEFT JOIN departments d ON d.id = e.department_id AND d.org_id = e.org_id
+      WHERE ${conditions.join(' AND ')}
       ORDER BY
         CASE l.status WHEN 'pending' THEN 0 WHEN 'approved' THEN 1 ELSE 2 END,
         l.created_at DESC
     `).all(...params);
   },
 
-  findById(id) {
+  findById(orgId, id) {
+    assertOrgId(orgId);
     const db = getDb();
     return db.prepare(`
       SELECT l.*,
@@ -40,41 +45,46 @@ const leaveRepository = {
              e.full_name,
              d.name AS department_name
       FROM leaves l
-      INNER JOIN employees e ON e.id = l.employee_id
-      LEFT JOIN departments d ON d.id = e.department_id
-      WHERE l.id = ?
-    `).get(id);
+      INNER JOIN employees e ON e.id = l.employee_id AND e.org_id = l.org_id
+      LEFT JOIN departments d ON d.id = e.department_id AND d.org_id = e.org_id
+      WHERE l.id = ? AND l.org_id = ?
+    `).get(id, orgId);
   },
 
-  create({ employee_id, leave_type, start_date, end_date, days, reason = '', status = 'pending' }) {
+  create(orgId, { employee_id, leave_type, start_date, end_date, days, reason = '', status = 'pending' }) {
+    assertOrgId(orgId);
     const db = getDb();
     const result = db.prepare(`
-      INSERT INTO leaves (employee_id, leave_type, start_date, end_date, days, reason, status)
-      VALUES (?, ?, ?, ?, ?, ?, ?)
-    `).run(employee_id, leave_type, start_date, end_date, days, reason, status);
-    return this.findById(Number(result.lastInsertRowid));
+      INSERT INTO leaves (org_id, employee_id, leave_type, start_date, end_date, days, reason, status)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+    `).run(orgId, employee_id, leave_type, start_date, end_date, days, reason, status);
+    return this.findById(orgId, Number(result.lastInsertRowid));
   },
 
-  updateStatus(id, status) {
+  updateStatus(orgId, id, status) {
+    assertOrgId(orgId);
     const db = getDb();
-    db.prepare(`
+    const result = db.prepare(`
       UPDATE leaves
       SET status = ?,
           updated_at = datetime('now', 'localtime')
-      WHERE id = ?
-    `).run(status, id);
-    return this.findById(id);
+      WHERE id = ? AND org_id = ?
+    `).run(status, id, orgId);
+    if (result.changes === 0) return null;
+    return this.findById(orgId, id);
   },
 
-  delete(id) {
+  delete(orgId, id) {
+    assertOrgId(orgId);
     const db = getDb();
-    const result = db.prepare('DELETE FROM leaves WHERE id = ?').run(id);
+    const result = db.prepare('DELETE FROM leaves WHERE id = ? AND org_id = ?').run(id, orgId);
     return result.changes > 0;
   },
 
-  countPending() {
+  countPending(orgId) {
+    assertOrgId(orgId);
     const db = getDb();
-    const row = db.prepare(`SELECT COUNT(*) AS count FROM leaves WHERE status = 'pending'`).get();
+    const row = db.prepare(`SELECT COUNT(*) AS count FROM leaves WHERE org_id = ? AND status = 'pending'`).get(orgId);
     return row ? row.count : 0;
   }
 };
