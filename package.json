@@ -1,0 +1,14 @@
+{
+  "name": "attendance-manager",
+  "version": "1.0.0",
+  "description": "Minimalistic single-company employee & attendance management software",
+  "main": "backend/index.js",
+  "scripts": {
+    "start": "node backend/index.js",
+    "dev": "node --watch backend/index.js",
+    "seed": "node db/seed.js"
+  },
+  "dependencies": {
+    "express": "^5.1.0"
+  }
+}
